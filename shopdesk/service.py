@@ -11,6 +11,9 @@ from datetime import date, datetime
 from . import auth, catalog, discounts, inventory, orders
 from .db import utcnow
 
+DEFAULT_LOW_STOCK_THRESHOLD = 5
+DEFAULT_TARGET_STOCK_LEVEL = 20
+
 
 class ServiceError(Exception):
     status = 500
@@ -169,6 +172,37 @@ class ShopService:
         with self.conn:
             inventory.release(self.conn, product_id, quantity)
         return {"product_id": product_id, "stock": inventory.stock_level(self.conn, product_id)}
+
+    def low_stock(
+        self,
+        token: str,
+        threshold: int = DEFAULT_LOW_STOCK_THRESHOLD,
+        target_level: int = DEFAULT_TARGET_STOCK_LEVEL,
+    ) -> dict:
+        """Products that are running low, for the warehouse reorder screen."""
+        self._staff(token)
+        try:
+            products = inventory.low_stock(self.conn, threshold, target_level)
+        except ValueError as exc:
+            raise BadRequest(str(exc)) from exc
+        return {"threshold": threshold, "target_level": target_level, "products": products}
+
+    def receive_delivery(self, token: str, items: list[dict]) -> dict:
+        """Book in a delivery of several products at once: all lines or none."""
+        self._staff(token)
+        lines = parse_items(items)
+        if any("quantity" not in item for item in items):
+            raise BadRequest("each line needs a quantity")
+        try:
+            with self.conn:
+                levels = inventory.receive_delivery(self.conn, lines)
+        except LookupError as exc:
+            raise NotFound(str(exc)) from exc
+        return {
+            "products": [
+                {"product_id": product_id, "stock": stock} for product_id, stock in levels.items()
+            ]
+        }
 
     # Orders
 
