@@ -4,6 +4,8 @@ Every public method takes the caller's API token first, checks who they are
 and what they may do, and returns plain dicts that can be sent as JSON.
 """
 
+import csv
+import io
 import sqlite3
 from collections.abc import Callable
 from datetime import date, datetime
@@ -169,6 +171,36 @@ class ShopService:
         with self.conn:
             inventory.release(self.conn, product_id, quantity)
         return {"product_id": product_id, "stock": inventory.stock_level(self.conn, product_id)}
+
+    def adjust_stock(self, token: str, product_id: int, delta: int, reason: str) -> dict:
+        """Manual stock correction, e.g. damaged goods or a miscount."""
+        staff = self._staff(token)
+        try:
+            with self.conn:
+                stock = inventory.adjust_stock(
+                    self.conn, product_id, delta, reason, staff.id, now=self.now()
+                )
+        except LookupError as exc:
+            raise NotFound("product not found") from exc
+        except ValueError as exc:
+            raise BadRequest(str(exc)) from exc
+        return {"product_id": product_id, "stock": stock}
+
+    def import_stock(self, token: str, csv_text: str) -> dict:
+        """Set stock levels from a warehouse stock count CSV (sku,quantity).
+
+        If any line is invalid the whole file is rejected and no stock levels change.
+        """
+        self._staff(token)
+        reader = csv.DictReader(io.StringIO(csv_text))
+        if not reader.fieldnames or not {"sku", "quantity"} <= set(reader.fieldnames):
+            raise BadRequest("the CSV needs sku and quantity columns")
+        try:
+            updated = inventory.import_stock_counts(self.conn, reader)
+        except ValueError as exc:
+            raise BadRequest(str(exc)) from exc
+        self.conn.commit()
+        return {"updated": updated}
 
     # Orders
 
