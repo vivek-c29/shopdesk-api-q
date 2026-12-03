@@ -11,6 +11,8 @@ from datetime import date, datetime
 from . import auth, catalog, discounts, inventory, orders
 from .db import utcnow
 
+CANCEL_WINDOW_MINUTES = 30
+
 
 class ServiceError(Exception):
     status = 500
@@ -204,6 +206,21 @@ class ShopService:
         if not shipped:
             raise Conflict("only pending orders can be shipped")
         return order_to_dict(order)
+
+    def cancel_order(self, token: str, order_id: int) -> dict:
+        """Cancel a pending order within CANCEL_WINDOW_MINUTES of placing it."""
+        self._user(token)
+        order = orders.get_order(self.conn, order_id)
+        if order is None:
+            raise NotFound("order not found")
+        if order.status != "pending":
+            raise Conflict("only pending orders can be cancelled")
+        age = self.now() - order.created_at
+        if age.seconds > CANCEL_WINDOW_MINUTES * 60:
+            raise Conflict(f"orders can only be cancelled within {CANCEL_WINDOW_MINUTES} minutes")
+        if not orders.cancel_order(self.conn, order_id):
+            raise Conflict("only pending orders can be cancelled")
+        return order_to_dict(orders.get_order(self.conn, order_id))
 
     # Discounts
 

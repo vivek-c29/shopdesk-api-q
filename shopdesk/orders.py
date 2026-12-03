@@ -146,3 +146,25 @@ def mark_shipped(conn: sqlite3.Connection, order_id: int) -> bool:
         "UPDATE orders SET status = 'shipped' WHERE id = ? AND status = 'pending'", (order_id,)
     )
     return cur.rowcount == 1
+
+
+def cancel_order(conn: sqlite3.Connection, order_id: int) -> bool:
+    """Cancel a pending order and put its items back into stock.
+
+    Like place_order this runs in its own transaction. Returns False if the
+    order was no longer pending.
+    """
+    try:
+        cur = conn.execute(
+            "UPDATE orders SET status = 'cancelled' WHERE id = ? AND status = 'pending'",
+            (order_id,),
+        )
+        cancelled = cur.rowcount == 1
+        if cancelled:
+            for item in _load_items(conn, order_id):
+                inventory.release(conn, item.product_id, item.quantity)
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    return cancelled
