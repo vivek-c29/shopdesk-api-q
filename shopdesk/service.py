@@ -205,6 +205,31 @@ class ShopService:
             raise Conflict("only pending orders can be shipped")
         return order_to_dict(order)
 
+    def reorder(self, token: str, order_id: int) -> dict:
+        """Place a new order with the same items as a past order, at today's prices.
+
+        Items that are no longer for sale are left out and listed under "skipped".
+        """
+        user = self._user(token)
+        previous = orders.get_order(self.conn, order_id)
+        if previous is None or previous.user_id != user.id:
+            raise NotFound("order not found")
+        lines = []
+        skipped = []
+        for item in previous.items:
+            product = catalog.get_product(self.conn, item.product_id)
+            if not product.active:
+                skipped.append({"product_id": item.product_id, "name": item.product_name})
+                continue
+            lines.append((product.id, item.quantity))
+        if not lines:
+            raise Conflict("none of the items in that order are available any more")
+        try:
+            order = orders.place_order(self.conn, user.id, lines, now=self.now())
+        except orders.CheckoutError as exc:
+            raise Conflict(str(exc)) from exc
+        return {"order": order_to_dict(order), "skipped": skipped}
+
     # Discounts
 
     def create_discount_code(
