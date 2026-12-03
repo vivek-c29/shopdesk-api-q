@@ -11,6 +11,8 @@ from datetime import date, datetime
 from . import auth, catalog, discounts, inventory, orders
 from .db import utcnow
 
+MAX_PAGE_SIZE = 50
+
 
 class ServiceError(Exception):
     status = 500
@@ -183,9 +185,23 @@ class ShopService:
             raise BadRequest(str(exc)) from exc
         return order_to_dict(order)
 
-    def my_orders(self, token: str) -> list[dict]:
+    def my_orders(
+        self, token: str, status: str | None = None, page: int = 1, page_size: int = 20
+    ) -> list[dict]:
+        """The caller's orders, newest first.
+
+        status is an optional comma-separated list of states, e.g. "pending,shipped".
+        """
         user = self._user(token)
-        return [order_to_dict(o) for o in orders.list_orders(self.conn, user.id)]
+        if page < 1:
+            raise BadRequest("page must be 1 or more")
+        if not 1 <= page_size <= MAX_PAGE_SIZE:
+            raise BadRequest(f"page_size must be between 1 and {MAX_PAGE_SIZE}")
+        statuses = None
+        if status:
+            statuses = [s.strip().lower() for s in status.split(",") if s.strip()]
+        found = orders.list_orders(self.conn, user.id, statuses, page=page, page_size=page_size)
+        return [order_to_dict(o) for o in found]
 
     def get_order(self, token: str, order_id: int) -> dict:
         user = self._user(token)

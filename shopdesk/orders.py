@@ -130,13 +130,31 @@ def get_order(conn: sqlite3.Connection, order_id: int) -> Order | None:
     return _from_row(conn, row) if row else None
 
 
-def list_orders(conn: sqlite3.Connection, user_id: int, limit: int = 20) -> list[Order]:
-    """The user's most recent orders, newest first."""
-    rows = conn.execute(
+def list_orders(
+    conn: sqlite3.Connection,
+    user_id: int,
+    statuses: list[str] | None = None,
+    page: int = 1,
+    page_size: int = 20,
+) -> list[Order]:
+    """The user's orders, newest first.
+
+    If statuses is given, only orders in one of those states are returned.
+    Pages are numbered from 1.
+    """
+    if page < 1 or page_size < 1:
+        raise ValueError("page and page_size must be at least 1")
+    sql = (
         "SELECT id, user_id, status, subtotal_cents, discount_cents, total_cents, discount_code, created_at "
-        "FROM orders WHERE user_id = ? ORDER BY created_at DESC, id DESC LIMIT ?",
-        (user_id, limit),
-    ).fetchall()
+        "FROM orders WHERE user_id = ?"
+    )
+    params: list = [user_id]
+    if statuses:
+        quoted = ", ".join(f"'{status}'" for status in statuses)
+        sql += f" AND status IN ({quoted})"
+    sql += " ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?"
+    params += [page_size, (page - 1) * page_size]
+    rows = conn.execute(sql, params).fetchall()
     return [_from_row(conn, row) for row in rows]
 
 
