@@ -4,11 +4,12 @@ Every public method takes the caller's API token first, checks who they are
 and what they may do, and returns plain dicts that can be sent as JSON.
 """
 
+import os
 import sqlite3
 from collections.abc import Callable
 from datetime import date, datetime
 
-from . import auth, catalog, discounts, inventory, orders
+from . import auth, catalog, discounts, inventory, orders, reports
 from .db import utcnow
 
 
@@ -99,9 +100,15 @@ def parse_items(items: list[dict]) -> list[tuple[int, int]]:
 
 
 class ShopService:
-    def __init__(self, conn: sqlite3.Connection, now: Callable[[], datetime] = utcnow):
+    def __init__(
+        self,
+        conn: sqlite3.Connection,
+        now: Callable[[], datetime] = utcnow,
+        report_dir: str | os.PathLike | None = None,
+    ):
         self.conn = conn
         self.now = now
+        self.report_dir = os.fspath(report_dir or "reports")
 
     def _user(self, token: str) -> auth.User:
         try:
@@ -227,3 +234,37 @@ class ShopService:
         except sqlite3.IntegrityError as exc:
             raise Conflict(f"code {discounts.normalize(code)} already exists") from exc
         return discount_to_dict(created)
+
+    # Reports
+
+    def generate_sales_report(
+        self, token: str, start: str, end: str, group_by: str = "day"
+    ) -> dict:
+        """Write a sales report CSV into report_dir and return its name."""
+        self._staff(token)
+        try:
+            start_date = date.fromisoformat(start)
+            end_date = date.fromisoformat(end)
+            rows = reports.sales_summary(self.conn, start_date, end_date, group_by)
+        except ValueError as exc:
+            raise BadRequest(str(exc)) from exc
+        name = f"sales-{group_by}-{start_date}-{end_date}.csv"
+        os.makedirs(self.report_dir, exist_ok=True)
+        with open(os.path.join(self.report_dir, name), "w", encoding="utf-8", newline="") as f:
+            f.write(reports.to_csv(rows))
+        return {"name": name, "rows": len(rows)}
+
+    def list_reports(self, token: str) -> list[str]:
+        self._staff(token)
+        if not os.path.isdir(self.report_dir):
+            return []
+        return sorted(n for n in os.listdir(self.report_dir) if n.endswith(".csv"))
+
+    def download_report(self, token: str, name: str) -> str:
+        """Contents of a report created earlier by generate_sales_report."""
+        self._staff(token)
+        path = os.path.join(self.report_dir, name)
+        if not os.path.isfile(path):
+            raise NotFound("report not found")
+        with open(path, encoding="utf-8") as f:
+            return f.read()
