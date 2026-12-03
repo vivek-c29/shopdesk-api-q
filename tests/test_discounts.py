@@ -15,29 +15,36 @@ def code(conn):
 
 
 def test_valid_code(code):
-    assert discounts.check_code(code, 2500, TODAY) is True
+    assert discounts.check_code(code, 2500, TODAY) == (True, "")
 
 
 def test_code_is_still_valid_on_its_expiry_date(code):
-    assert discounts.check_code(code, 2500, date(2026, 11, 30)) is True
+    assert discounts.check_code(code, 2500, date(2026, 11, 30)) == (True, "")
 
 
 def test_expired_code(code):
-    assert discounts.check_code(code, 2500, date(2026, 12, 1)) is False
+    ok, reason = discounts.check_code(code, 2500, date(2026, 12, 1))
+
+    assert not ok
+    assert reason == "That code expired on 2026-11-30."
 
 
 def test_order_below_minimum(code):
-    assert discounts.check_code(code, 1999, TODAY) is False
+    ok, reason = discounts.check_code(code, 1999, TODAY)
+
+    assert not ok
+    assert reason == "That code needs an order of at least $20.00."
 
 
 def test_unknown_code():
-    assert discounts.check_code(None, 2500, TODAY) is False
+    assert discounts.check_code(None, 2500, TODAY) == (False, "That code isn't recognised.")
 
 
 def test_deactivated_code(conn, code):
     discounts.deactivate(conn, "AUTUMN10")
 
-    assert discounts.check_code(discounts.find_code(conn, "autumn10"), 2500, TODAY) is False
+    ok, _ = discounts.check_code(discounts.find_code(conn, "autumn10"), 2500, TODAY)
+    assert not ok
 
 
 def test_codes_are_case_and_space_insensitive(conn, code):

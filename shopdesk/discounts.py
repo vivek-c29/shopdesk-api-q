@@ -4,6 +4,8 @@ import sqlite3
 from dataclasses import dataclass
 from datetime import date
 
+from .catalog import format_cents
+
 
 @dataclass(frozen=True)
 class DiscountCode:
@@ -68,19 +70,26 @@ def find_code(conn: sqlite3.Connection, code: str) -> DiscountCode | None:
     return _from_row(row) if row else None
 
 
-def check_code(code: DiscountCode | None, subtotal_cents: int, today: date) -> bool:
-    """Return True if the code can be used on an order with this subtotal.
+def check_code(
+    code: DiscountCode | None, subtotal_cents: int, today: date
+) -> tuple[bool, str]:
+    """Check whether the code can be used on an order with this subtotal.
 
-    Codes are valid through their expiry date, can be used max_uses times in
-    total, and only apply to orders of at least min_subtotal_cents.
+    Returns (True, "") if it can, otherwise (False, reason) where reason can be
+    shown to the customer. Codes are valid through their expiry date, can be
+    used max_uses times in total, and only apply to orders of at least
+    min_subtotal_cents.
     """
-    return (
-        code is not None
-        and code.active
-        and today <= code.expires_on
-        and code.times_used < code.max_uses
-        and subtotal_cents >= code.min_subtotal_cents
-    )
+    if code is None or not code.active:
+        return False, "That code isn't recognised."
+    if code.expires_on < today:
+        return False, f"That code expired on {code.expires_on.isoformat()}."
+    if code.times_used > code.max_uses:
+        return False, "That code has already been fully redeemed."
+    if subtotal_cents < code.min_subtotal_cents:
+        needed = format_cents(code.min_subtotal_cents)
+        return False, f"That code needs an order of at least {needed}."
+    return True, ""
 
 
 def discount_amount(code: DiscountCode, subtotal_cents: int) -> int:

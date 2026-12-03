@@ -227,3 +227,23 @@ class ShopService:
         except sqlite3.IntegrityError as exc:
             raise Conflict(f"code {discounts.normalize(code)} already exists") from exc
         return discount_to_dict(created)
+
+    def preview_discount(self, token: str, code: str, items: list[dict]) -> dict:
+        """Tell the customer whether a code applies to their basket, and why not if it doesn't."""
+        self._user(token)
+        subtotal = 0
+        for product_id, quantity in parse_items(items):
+            product = catalog.get_product(self.conn, product_id)
+            if product is None or not product.active:
+                raise BadRequest(f"product {product_id} is not available")
+            subtotal += product.price_cents * quantity
+        found = discounts.find_code(self.conn, code)
+        ok, reason = discounts.check_code(found, subtotal, self.now().date())
+        discount = discounts.discount_amount(found, subtotal) if ok else 0
+        return {
+            "valid": ok,
+            "message": reason,
+            "subtotal_cents": subtotal,
+            "discount_cents": discount,
+            "total_cents": subtotal - discount,
+        }
